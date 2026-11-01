@@ -3,6 +3,7 @@ import { onMounted, onUnmounted, ref } from 'vue'
 import { loadSceneAssets } from './scene/assets'
 import { mountSailingLog } from './scene/scene.js'
 import LocationPin from './components/LocationPin.vue'
+import CharacterOcean from './components/CharacterOcean.vue'
 import { mountTide } from './scene/tide'
 import './styles/sailing-log.css'
 import './styles/tide.css'
@@ -17,8 +18,9 @@ onMounted(async () => {
   try {
     const assets = await loadSceneAssets(controller.signal)
     if (container.value && !controller.signal.aborted) {
-      dispose = mountSailingLog(container.value, { assets })
-      disposeTide = mountTide(container.value)
+      const tide = mountTide(container.value)
+      disposeTide = tide.dispose
+      dispose = mountSailingLog(container.value, { assets, tide })
     }
   } catch {
     if (!controller.signal.aborted) loadFailed.value = true
@@ -68,6 +70,7 @@ onUnmounted(() => {
             </div>
           </div>
         </div>
+        <CharacterOcean />
         <canvas data-tide class="sl-tide" aria-hidden="true"></canvas>
       </div>
     </section>

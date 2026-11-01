@@ -1,10 +1,7 @@
 import { gsap } from 'gsap'
-import { ScrollTrigger } from 'gsap/ScrollTrigger'
-import { TIMING } from './motion'
 import { tideCell, tideFront } from './tide-field'
-import { advanceTidePlayback, type TidePlayback } from './tide-playback'
-
-export const TIDE_SCROLL_DISTANCE = 2600
+import type { TideView } from './types'
+export { TIDE_SCROLL_DISTANCE } from './journey-playback'
 
 /** Reversible surge, suspended crest, then slower backwash. */
 export function createTideTimeline(state: { depth: number; phase: number; washed: number }) {
@@ -19,22 +16,19 @@ export function createTideTimeline(state: { depth: number; phase: number; washed
     .to(state, { depth: 0, phase: 4.4, duration: 2.5 }, 'ebb')
 }
 
-export function mountTide(root: HTMLElement) {
-  gsap.registerPlugin(ScrollTrigger)
+export function mountTide(root: HTMLElement): TideView {
   const canvas = root.querySelector<HTMLCanvasElement>('[data-tide]')!
-  const journey = root.querySelector<HTMLElement>('[data-journey]')!
   const stage = root.querySelector<HTMLElement>('.sl-stage')!
   const ctx = canvas.getContext('2d')!
+  const ocean = root.querySelector<HTMLElement>('[data-ocean]')!
   const state = { depth: 0, phase: 0, washed: 0 }
-  let progress = 0, target = 0, drift = 0, width = 0, height = 0, lastPaint = 0
-  let playback: TidePlayback = { progress: 0, readySeconds: 0 }
-  let timeline: gsap.core.Timeline
+  let progress = 0, drift = 0, width = 0, height = 0, elapsed = 0
   const reduced = matchMedia('(prefers-reduced-motion: reduce)')
   const colors = ['#184d97', '#1888a9', '#619baf']
-  const previousHeight = journey.style.height
-  journey.style.height = `calc(100dvh + ${TIMING.scrollDistance + TIDE_SCROLL_DISTANCE}px)`
+  const timeline = createTideTimeline(state)
 
   function paint() {
+    ocean.style.opacity = reduced.matches ? String(Math.min(1, progress * 3)) : state.washed > 0.5 ? '1' : '0'
     ctx.clearRect(0, 0, width, height)
     canvas.dataset.progress = progress.toFixed(3)
     canvas.dataset.depth = state.depth.toFixed(3)
@@ -43,16 +37,11 @@ export function mountTide(root: HTMLElement) {
     else copy?.removeAttribute('inert')
     if (progress <= 0) return
     if (reduced.matches) {
-      ctx.globalAlpha = Math.min(1, progress * 3)
-      ctx.fillStyle = '#ffffff'
-      ctx.fillRect(0, 0, width, height)
-      ctx.globalAlpha = 1
       return
     }
     const phase = state.phase + drift
     ctx.fillStyle = '#ffffff'
-    if (state.washed > 0.5) ctx.fillRect(0, 0, width, height)
-    else {
+    {
       ctx.beginPath()
       ctx.moveTo(0, 0)
       ctx.lineTo(width, 0)
@@ -85,43 +74,28 @@ export function mountTide(root: HTMLElement) {
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0)
     paint()
   }
-  const context = gsap.context(() => {
-    timeline = createTideTimeline(state)
-    ScrollTrigger.create({
-      trigger: journey,
-      start: () => journey.offsetTop + TIMING.scrollDistance,
-      end: `+=${TIDE_SCROLL_DISTANCE}`,
-      onUpdate: self => { target = self.progress },
-      onRefresh: self => { target = self.progress },
-    })
-  }, root)
-  function tick(time: number) {
-    if (document.hidden) { lastPaint = time; return }
-    if (time - lastPaint < 1 / 30) return
-    const dt = Math.min(0.08, time - lastPaint)
-    lastPaint = time
-    playback = advanceTidePlayback(playback, target, root.dataset.aboutReady === 'true',
-      dt, timeline.duration(), reduced.matches)
-    const changed = progress !== playback.progress
-    progress = playback.progress
+  function render(next: number, dt: number) {
+    const changed = progress !== next
+    progress = next
     timeline.progress(progress)
+    elapsed += dt
     if (!reduced.matches && progress > 0 && progress < 1) {
       drift += dt * 0.22
-      paint()
-    } else if (changed) paint()
+      if (elapsed >= 1 / 30) { paint(); elapsed = 0 }
+    } else if (changed) { paint(); elapsed = 0 }
   }
-  gsap.ticker.add(tick)
   const observer = new ResizeObserver(resize)
   observer.observe(stage)
   reduced.addEventListener('change', paint)
   resize()
-  ScrollTrigger.refresh()
-  return () => {
-    context.revert()
-    gsap.ticker.remove(tick)
-    observer.disconnect()
-    reduced.removeEventListener('change', paint)
-    journey.style.height = previousHeight
-    stage.querySelector('.sl-about')?.removeAttribute('inert')
+  return {
+    duration: timeline.duration(),
+    render,
+    dispose() {
+      timeline.kill()
+      observer.disconnect()
+      reduced.removeEventListener('change', paint)
+      stage.querySelector('.sl-about')?.removeAttribute('inert')
+    },
   }
 }

@@ -19,4 +19,11 @@ export interface SceneAssets {
 
 export interface SailingSceneOptions {
   assets: SceneAssets
+  tide: TideView
+}
+
+export interface TideView {
+  duration: number
+  render(progress: number, seconds: number): void
+  dispose(): void
 }

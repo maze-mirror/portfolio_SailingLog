@@ -2,7 +2,9 @@ import { createPortraitRenderer } from './portrait-renderer'
 import { portraitCycle } from './portrait-cycle'
 import { gsap } from 'gsap'
 import { ScrollTrigger } from 'gsap/ScrollTrigger'
-import { advanceProgress, clamp, smooth, flowingGlyph, voyageMotion, TIMING } from './motion'
+import { clamp, smooth, flowingGlyph, voyageMotion, TIMING } from './motion'
+import { advanceJourney, journeyPosition, journeyScrollFraction, journeyLayers, JOURNEY_SCROLL_DISTANCE } from './journey-playback'
+import { introOceanDetail } from './intro-detail'
 
 gsap.registerPlugin(ScrollTrigger)
 
@@ -28,6 +30,7 @@ export function mountSailingLog(root, options) {
   const reduced = matchMedia('(prefers-reduced-motion: reduce)')
   const state = { p: 0 },
     pose = { turn: 0, zoom: 0, approach: 0 }
+  let playback = { position: 0, readySeconds: 0 }
   const palette = ['#184D97', '#184D97', '#184D97', '#184D97'],
     inkAlpha = [1, 0.86, 0.61, 0.32]
   const cache = new Map()
@@ -247,14 +250,17 @@ export function mountSailingLog(root, options) {
   }
   function updateProgress(progress, fi) {
     if (!progressDirty) return
-    slider.value = String(Math.round(progress * 1000))
-    output.value = `${Math.round(progress * 100)}%`
-    root.dataset.progress = progress.toFixed(3)
+    const total = journeyScrollFraction(playback.position)
+    slider.value = String(Math.round(journeyScrollFraction(target) * 1000))
+    output.value = `${Math.round(total * 100)}%`
+    root.dataset.progress = total.toFixed(3)
+    root.dataset.sceneProgress = progress.toFixed(3)
+    root.dataset.journeyPosition = playback.position.toFixed(4)
     root.dataset.frame = String(fi)
     root.dataset.zoom = voyageMotion(progress).zoom.toFixed(3)
     root.dataset.scatter = voyageMotion(progress).scatter.toFixed(3)
     root.dataset.scene =
-      progress < 0.39
+      playback.position >= 2 ? 'fish' : playback.position > 1 ? 'tide' : progress < 0.39
         ? 'telescope'
         : progress < 0.56
           ? 'ocean'
@@ -299,7 +305,7 @@ export function mountSailingLog(root, options) {
     { x: 0.57, y: 0.12, w: 0.18, h: 0.018 },
     { x: 0.82, y: 0.29, w: 0.15, h: 0.019 },
   ]
-  function drawClouds(t, paintContext = oc, opacity = 1) {
+  function drawClouds(t, paintContext = oc, opacity = 1, font = 7) {
     const oc = paintContext
     const glyphs = ' .,:;~'
     for (let ci = 0; ci < clouds.length; ci++) {
@@ -308,7 +314,7 @@ export function mountSailingLog(root, options) {
       const cy = cloud.y * 625,
         ww = cloud.w * 1000,
         hh = cloud.h * 625
-      oc.font = '7px "Courier New",monospace'
+      oc.font = `${font}px "Courier New",monospace`
       oc.fillStyle = '#9ca7af'
       oc.globalAlpha = 0.44 * opacity
       for (let row = -2; row <= 2; row++) {
@@ -325,7 +331,7 @@ export function mountSailingLog(root, options) {
     }
     oc.globalAlpha = opacity
   }
-  function drawIsland(t, approach, horizon, paintContext = oc) {
+  function drawIsland(t, approach, horizon, paintContext = oc, font = 6.8) {
     const oc = paintContext
     const width = 285,
       height = 76
@@ -357,8 +363,7 @@ export function mountSailingLog(root, options) {
     )
     oc.closePath()
     oc.clip()
-    const font = 6.8,
-      line = font * 1.12,
+    const line = font * 1.12,
       cell = font * 0.6
     oc.font = `${font}px "Courier New",monospace`
     oc.textBaseline = 'top'
@@ -381,13 +386,14 @@ export function mountSailingLog(root, options) {
   }
   function drawOcean(t, approach, paintContext = oc, opacity = 1) {
     const oc = paintContext
+    const detail = introOceanDetail(stage.clientWidth || 1000, voyageMotion(state.p).zoom)
     const W = 1000,
       H = 625,
       horizon = 276
     oc.globalAlpha = opacity
     oc.fillStyle = '#f8fafb'
     oc.fillRect(0, 0, W, H)
-    drawClouds(t, oc, opacity)
+    drawClouds(t, oc, opacity, detail.font * 0.8)
     const wash = oc.createLinearGradient(0, horizon, 0, H)
     wash.addColorStop(0, '#f1f9fc')
     wash.addColorStop(0.5, '#34B8C520')
@@ -396,11 +402,11 @@ export function mountSailingLog(root, options) {
     oc.fillRect(0, horizon, W, H - horizon)
     const colors = ['#1888BF', '#1888BF', '#34B8C5', '#ffffff']
     const glyphs = '.,:;~=-i1tfLCG08@'
-    const count = 48
+    const count = detail.rows
     for (let row = 0; row < count; row++) {
       const v = row / (count - 1),
         y = horizon + Math.pow(v, 1.58) * (H - horizon)
-      const cell = 3.0 + v * 2.5,
+      const cell = detail.cell * (0.65 + v * 0.35),
         cols = Math.ceil(W / cell),
         lines = ['', '', '', '']
       const depthPhase = 22 * Math.pow(v, 0.69) - t * (0.72 + v * 0.65)
@@ -436,7 +442,7 @@ export function mountSailingLog(root, options) {
         }
       }
     }
-    drawIsland(t, approach, horizon, oc)
+    drawIsland(t, approach, horizon, oc, detail.font)
     // Low-density mist at the horizon is also made of characters.
     oc.font = '5px "Courier New",monospace'
     oc.fillStyle = '#1888BF'
@@ -529,9 +535,9 @@ export function mountSailingLog(root, options) {
   }
 
   function setProgress(p) {
-    target = clamp(p)
+    target = journeyPosition(p)
     window.scrollTo({
-      top: journey.offsetTop + target * TIMING.scrollDistance,
+      top: journey.offsetTop + clamp(p) * JOURNEY_SCROLL_DISTANCE,
       behavior: 'auto',
     })
     progressDirty = true
@@ -548,14 +554,11 @@ export function mountSailingLog(root, options) {
     const dt = lastTime ? Math.min(0.08, (now - lastTime) / 1000) : 0.033
     lastTime = now
     lastPaint = now
-    if (reduced.matches) state.p = target
-    else if (Math.abs(state.p - target) > 0.00015) {
-      state.p = advanceProgress(state.p, target, dt)
-      progressDirty = true
-    } else if (state.p !== target) {
-      state.p = target
-      progressDirty = true
-    }
+    const previous = playback.position
+    playback = advanceJourney(playback, target, root.dataset.aboutReady === 'true', dt,
+      options.tide.duration, reduced.matches)
+    state.p = journeyLayers(playback.position).scene
+    if (previous !== playback.position) progressDirty = true
     if (!reduced.matches) {
       time += dt
       introTime += dt
@@ -563,7 +566,8 @@ export function mountSailingLog(root, options) {
     if (state.p >= TIMING.aboutStart && !reduced.matches) aboutTime += dt
     else if (state.p < 0.73) aboutTime = 0
     draw()
-    if (!reduced.matches || Math.abs(state.p - target) > 0.00015) raf = requestAnimationFrame(loop)
+    options.tide.render(journeyLayers(playback.position).tide, dt)
+    if (!reduced.matches || Math.abs(playback.position - target) > 0.00015) raf = requestAnimationFrame(loop)
   }
   function requestLoop() {
     if (!raf && visible) raf = requestAnimationFrame(loop)
@@ -618,18 +622,26 @@ export function mountSailingLog(root, options) {
   function onMotionChange() {
     progressDirty = true
     draw()
+    options.tide.render(journeyLayers(playback.position).tide, 0)
     requestLoop()
   }
   reduced.addEventListener('change', onMotionChange)
   const journey = root.querySelector('[data-journey]')
+  const previousHeight = journey.style.height
+  journey.style.height = `calc(100dvh + ${JOURNEY_SCROLL_DISTANCE}px)`
   const context = gsap.context(() => {
     prepareTimeline()
     ScrollTrigger.create({
       trigger: journey,
       start: 'top top',
-      end: () => `+=${TIMING.scrollDistance}`,
+      end: () => `+=${JOURNEY_SCROLL_DISTANCE}`,
       onUpdate: (self) => {
-        target = self.progress
+        target = journeyPosition(self.progress)
+        progressDirty = true
+        requestLoop()
+      },
+      onRefresh: (self) => {
+        target = journeyPosition(self.progress)
         progressDirty = true
         requestLoop()
       },
@@ -643,6 +655,7 @@ export function mountSailingLog(root, options) {
     resizeObserver.disconnect()
     intersectionObserver.disconnect()
     context.revert()
+    journey.style.height = previousHeight
     timeline?.kill()
     slider.removeEventListener('input', onSlider)
     stage.removeEventListener('pointermove', onPointerMove)

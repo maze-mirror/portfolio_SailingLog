@@ -11,7 +11,7 @@ export const TIMING = {
   portraitGatherSeconds: 1.1,
   portraitHoldSeconds: 0.7,
   portraitScatterSeconds: 1.1,
-  scatterSeconds: 2.3,
+  scatterSeconds: 2.0,
   scrollDistance: 5600,
 } as const
 
